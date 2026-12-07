@@ -22,6 +22,8 @@ extends Node3D
 	set(value):
 		is_config_dirty = true
 		pixels_per_unit = value
+## How much to raise mirror resolution at sharp angles to stay sharp. 1 = off.
+@export_range(1.0, 14.0, 0.5) var max_angle_resolution_boost: float = 6.0
 ## If true, uses a linear (anti-aliased) filter; otherwise, uses a nearest (aliased) filter.
 @export var use_linear_filter: bool = true :
 	set(value):
@@ -95,6 +97,8 @@ var is_config_dirty: bool = true
 var time_since_update: float = 0.0
 ## The distance of the player camera in units during the most recent resolution falloff.
 var last_resolution_falloff_distance: float = -1.0
+## Latest frustum scale (k), kept for resolution boost.
+var frustum_scale: float = 1.0
 
 ## The possible values for [member force_mirror_update_mode].
 enum FORCE_MIRROR_UPDATE_MODE {
@@ -213,6 +217,18 @@ func _process(delta: float) -> void:
 	var frustum_offset: Vector2 = Vector2(cam_to_mirror_offset_camera_local.x, cam_to_mirror_offset_camera_local.y)
 	mirror_camera.set_frustum(size.x, frustum_offset, near, far)
 	
+	# Fix global illumination shadows
+	var half: Vector2 = size / 2.0
+	var k: float = maxf((absf(frustum_offset.x) + half.x) / half.x,
+						(absf(frustum_offset.y) + half.y) / half.y)
+	frustum_scale = k
+	mirror_camera.set_frustum(size.x * k, Vector2.ZERO, near, far)
+	var mat: ShaderMaterial = mirror_quad.get_active_material(0)
+	mat.set_shader_parameter(&"uv_scale", 1.0 / k)
+	mat.set_shader_parameter(&"uv_center", Vector2(
+		0.5 + frustum_offset.x / (size.x * k),
+		0.5 - frustum_offset.y / (size.y * k)))
+
 	# Update force mirror update mode
 	if force_mirror_update_mode == FORCE_MIRROR_UPDATE_MODE.ONCE:
 		force_mirror_update_mode = FORCE_MIRROR_UPDATE_MODE.DISABLED
@@ -227,8 +243,9 @@ func _update_resolution_falloff(distance: float) -> bool:
 		resolution_scale = pow(0.5, floorf(last_resolution_falloff_distance / halve_resolution_distance))
 	
 	# Update mirror resolution
+	var boost: float = minf(ceilf(frustum_scale), max_angle_resolution_boost)
 	var new_mirror_viewport_size: Vector2i = Vector2i(_clamp_keep_aspect(
-		size * pixels_per_unit * resolution_scale,
+		size * pixels_per_unit * resolution_scale * boost,
 		min_resolution,
 		max_resolution,
 		size
