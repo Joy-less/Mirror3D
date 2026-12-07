@@ -261,7 +261,9 @@ func _update_resolution_falloff(distance: float) -> bool:
 		resolution_scale = pow(0.5, floorf(last_resolution_falloff_distance / halve_resolution_distance))
 	
 	# Update mirror resolution
-	var boost: float = minf(ceilf(frustum_scale), max_angle_resolution_boost)
+	var boost: float = 1.0
+	if fix_directional_shadows:
+		boost = clampf(snappedf(frustum_scale, 0.5), 1.0, max_angle_resolution_boost)
 	var new_mirror_viewport_size: Vector2i = Vector2i(_clamp_keep_aspect(
 		size * pixels_per_unit * resolution_scale * boost,
 		min_resolution,
