@@ -17,6 +17,9 @@ uniform sampler2D mask_texture_linear : source_color, filter_linear_mipmap;
 uniform sampler2D mask_texture_nearest : source_color, filter_nearest_mipmap;
 uniform bool use_mask_texture_linear = true;
 
+uniform float uv_scale = 1.0;
+uniform vec2 uv_center = vec2(0.5);
+
 void vertex() {
 	// Flip mirror horizontally
 	UV.x = 1.0 - UV.x;
@@ -36,7 +39,8 @@ void fragment() {
 	distortion_offset = (distortion_offset * 2.0) - 1.0;
 	// Distort UV
 	vec2 distorted_uv = uv + (distortion_offset * distortion_strength / VIEWPORT_SIZE);
-
+	distorted_uv = uv_center + (distorted_uv - 0.5) * uv_scale;
+	
 	// Sample viewport texture at distorted position
 	vec4 mirror_sample = use_mirror_texture_linear
 		? texture(mirror_texture_linear, distorted_uv)
