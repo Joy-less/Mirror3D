@@ -30,7 +30,7 @@ extends Node3D
 		fix_directional_shadows = value
 		notify_property_list_changed()
 ## How much to raise mirror resolution at sharp angles to stay sharp. 1 = off.
-@export_range(1.0, 14.0, 0.5) var max_angle_resolution_boost: float = 6.0
+@export_range(1.0, 6.0, 0.5) var max_angle_resolution_boost: float = 2.0
 ## If true, uses a linear (anti-aliased) filter; otherwise, uses a nearest (aliased) filter.
 @export var use_linear_filter: bool = true :
 	set(value):
@@ -106,6 +106,8 @@ var time_since_update: float = 0.0
 var last_resolution_falloff_distance: float = -1.0
 ## Latest frustum scale (k), kept for resolution boost.
 var frustum_scale: float = 1.0
+## Current applied angle resolution boost.
+var angle_boost: float = 1.0
 
 ## The possible values for [member force_mirror_update_mode].
 enum FORCE_MIRROR_UPDATE_MODE {
@@ -222,23 +224,29 @@ func _process(delta: float) -> void:
 	# Transform offset to camera's local coordinate system (frustum offset uses local space)
 	var cam_to_mirror_offset_camera_local: Vector3 = mirror_camera.global_basis.inverse() * camera_to_mirror_offset
 	var frustum_offset: Vector2 = Vector2(cam_to_mirror_offset_camera_local.x, cam_to_mirror_offset_camera_local.y)
-	mirror_camera.set_frustum(size.x, frustum_offset, near, far)
-	
+
 	# Fix DirectionalLight3D shadows
 	var mat: ShaderMaterial = mirror_quad.get_active_material(0)
 	if fix_directional_shadows:
-		var half: Vector2 = size / 2.0
-		var k: float = maxf((absf(frustum_offset.x) + half.x) / half.x,
-							(absf(frustum_offset.y) + half.y) / half.y)
-		mirror_camera.set_frustum(size.x * k, Vector2.ZERO, near, far)
-		mat.set_shader_parameter(&"uv_scale", 1.0 / k)
+		# A mirror of 0x0 size would do very bad things, so we force the size to
+		# just be really small
+		var safe_size: Vector2 = size.max(Vector2(0.001, 0.001))
+		var viewport_aspect: float = float(mirror_viewport.size.x) / float(mirror_viewport.size.y)
+		var frustum_width: float = 2.0 * maxf(
+			absf(frustum_offset.x) + (safe_size.x / 2.0),
+			(absf(frustum_offset.y) + (safe_size.y / 2.0)) * viewport_aspect
+		)
+		var frustum_height: float = frustum_width / viewport_aspect
+		mirror_camera.set_frustum(frustum_width, Vector2.ZERO, near, far)
+		mat.set_shader_parameter(&"uv_scale", safe_size / Vector2(frustum_width, frustum_height))
 		mat.set_shader_parameter(&"uv_center", Vector2(
-			0.5 + frustum_offset.x / (size.x * k),
-			0.5 - frustum_offset.y / (size.y * k)))
-		frustum_scale = k
+			0.5 + (frustum_offset.x / frustum_width),
+			0.5 - (frustum_offset.y / frustum_height)
+		))
+		frustum_scale = maxf(frustum_width / safe_size.x, frustum_height / safe_size.y)
 	else:
 		mirror_camera.set_frustum(size.x, frustum_offset, near, far)
-		mat.set_shader_parameter(&"uv_scale", 1.0)
+		mat.set_shader_parameter(&"uv_scale", Vector2.ONE)
 		mat.set_shader_parameter(&"uv_center", Vector2(0.5, 0.5))
 		frustum_scale = 1.0
 	
@@ -261,11 +269,15 @@ func _update_resolution_falloff(distance: float) -> bool:
 		resolution_scale = pow(0.5, floorf(last_resolution_falloff_distance / halve_resolution_distance))
 	
 	# Update mirror resolution
-	var boost: float = 1.0
-	if fix_directional_shadows:
-		boost = clampf(snappedf(frustum_scale, 0.5), 1.0, max_angle_resolution_boost)
+	# Apply angle resolution boost, only change it once the frustum scale moves at least 0.5
+	if !fix_directional_shadows:
+		angle_boost = 1.0
+	else:
+		var clamped_scale: float = clampf(frustum_scale, 1.0, max_angle_resolution_boost)
+		if absf(clamped_scale - angle_boost) >= 0.5 || angle_boost > max_angle_resolution_boost:
+			angle_boost = clampf(snappedf(clamped_scale, 0.5), 1.0, max_angle_resolution_boost)
 	var new_mirror_viewport_size: Vector2i = Vector2i(_clamp_keep_aspect(
-		size * pixels_per_unit * resolution_scale * boost,
+		size * pixels_per_unit * resolution_scale * angle_boost,
 		min_resolution,
 		max_resolution,
 		size
@@ -287,13 +299,16 @@ static func _get_mirror_transform(normal: Vector3, offset: Vector3) -> Transform
 	var origin: Vector3 = 2 * normal.dot(offset) * normal
 	return Transform3D(basis_x, basis_y, basis_z, origin)
 
-## Clamps all components above [param min], then increases the largest component to ensure [param aspect_ratio], then clamps all components below [param max].
+## Scales [param aspect_ratio] up to cover [param value] and [param min], then scales it down uniformly to fit within [param max], so the aspect ratio is kept.
 ## [br][br]
-## [b]Note:[/b] This may result in an unexpected aspect ratio if [param max] prevents the largest component from being increased to a value that would meet the aspect ratio.
+## [b]Note:[/b] This may result in an unexpected aspect ratio if the aspect ratio is too extreme to fit between [param min] and [param max].
 static func _clamp_keep_aspect(value: Vector2, min: Vector2, max: Vector2, aspect_ratio: Vector2) -> Vector2:
+	var safe_max: Vector2 = max.max(min)
 	var scale_multiplier: float = maxf(
 		maxf(value.x / aspect_ratio.x, value.y / aspect_ratio.y),
 		maxf(min.x / aspect_ratio.x, min.y / aspect_ratio.y),
 	)
+	# Shrink both components by the same amount to fit within max
+	scale_multiplier = minf(scale_multiplier, minf(safe_max.x / aspect_ratio.x, safe_max.y / aspect_ratio.y))
 	var result: Vector2 = aspect_ratio * scale_multiplier
-	return result.min(max.max(min))
+	return result.clamp(min, safe_max)

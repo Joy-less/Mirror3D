@@ -17,7 +17,7 @@ uniform sampler2D mask_texture_linear : source_color, filter_linear_mipmap;
 uniform sampler2D mask_texture_nearest : source_color, filter_nearest_mipmap;
 uniform bool use_mask_texture_linear = true;
 
-uniform float uv_scale = 1.0;
+uniform vec2 uv_scale = vec2(1.0);
 uniform vec2 uv_center = vec2(0.5);
 
 void vertex() {
