@@ -109,6 +109,12 @@ enum FORCE_MIRROR_UPDATE_MODE {
 ## The minimum allowed size of a Viewport.
 const MINIMUM_VIEWPORT_SIZE: Vector2i = Vector2i(2, 2)
 
+func _ready() -> void:
+	# Godot 4.8+ no longer copies local-to-scene resources in the editor,
+	# so we give each mirror its own mesh and material.
+	mirror_quad.mesh = mirror_quad.mesh.duplicate()
+	mirror_quad.mesh.material = mirror_quad.mesh.material.duplicate()
+
 ## Updates the mirror.
 func _process(delta: float) -> void:
 	# Prevent changing the scale, because this breaks the reflection
