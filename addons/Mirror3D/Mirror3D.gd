@@ -22,15 +22,6 @@ extends Node3D
 	set(value):
 		_is_config_dirty = true
 		pixels_per_unit = value
-## If true, renders a wider, centered view so sun (DirectionalLight3D) shadows
-## look right at sharp angles. Can affect performance. Leave disabled if no 
-## DirectionalLight3D is used.
-@export var fix_directional_shadows: bool = false :
-	set(value):
-		fix_directional_shadows = value
-		notify_property_list_changed()
-## How much to raise mirror resolution at sharp angles to stay sharp. 1 = off.
-@export_range(1.0, 6.0, 0.5) var max_angle_resolution_boost: float = 2.0
 ## If true, uses a linear (anti-aliased) filter; otherwise, uses a nearest (aliased) filter.
 @export var use_linear_filter: bool = true :
 	set(value):
@@ -92,6 +83,23 @@ extends Node3D
 ## Whether to force the mirror to update on the next frame, ignoring [member visible], [member max_fps], and [member freeze_distance].
 @export var force_mirror_update_mode: FORCE_MIRROR_UPDATE_MODE = FORCE_MIRROR_UPDATE_MODE.DISABLED
 
+@export_group("Fix Directional Shadows", "fix_directional_shadows_")
+## If true, increases the frustum width so that directional shadows look correct when the mirror is viewed from an angle.
+## Leave this setting disabled if your scene does not contain directional shadows.
+## [br][br]
+## [b]Note:[/b] Since the viewport is cropped from the frustum, this setting will cause the viewport resolution to appear lower when the mirror is viewed from an angle.
+## Use [member fix_directional_shadows_boost_resolution_max] to mitigate this, at the cost of performance.
+@export_custom(PROPERTY_HINT_GROUP_ENABLE, "") var fix_directional_shadows_enabled: bool = false :
+	set(value):
+		_is_config_dirty = true
+		fix_directional_shadows_enabled = value
+## When using [member fix_directional_shadows_enabled], this setting is the maximum amount the viewport resolution will be multiplied by to avoid appearing low resolution when the mirror is viewed from an angle.
+## [br][br]
+## [b]Note:[/b] Set this to [code]1.0[/code] to avoid increasing the viewport resolution when the mirror is viewed from an angle.
+@export_range(1.0, 6.0) var fix_directional_shadows_boost_resolution_max: float = 2.0
+## When using [member fix_directional_shadows_enabled], this setting is the minimum change in the resolution boost before the viewport resolution is updated, to avoid repeated updates when close to the boundaries.
+@export var fix_directional_shadows_boost_resolution_hysteresis: float = 0.5
+
 ## The scene containing the viewport used to render the mirror.
 const _mirror_viewport_template: PackedScene = preload("res://addons/Mirror3D/Mirror3DViewport.tscn")
 ## The scene containing the viewport camera used to sample the mirror.
@@ -111,9 +119,9 @@ var _time_since_update: float = 0.0
 ## The distance of the player camera in units during the most recent resolution falloff.
 var _last_resolution_falloff_distance: float = -1.0
 ## Latest frustum scale (k), kept for resolution boost.
-var _frustum_scale: float = 1.0
+var _last_frustum_scale: float = 1.0
 ## Current applied angle resolution boost.
-var _angle_boost: float = 1.0
+var _last_resolution_boost: float = -1.0
 
 ## The possible values for [member force_mirror_update_mode].
 enum FORCE_MIRROR_UPDATE_MODE {
@@ -181,6 +189,8 @@ func _process(delta: float) -> void:
 		quad_material.set_shader_parameter(&"mask_texture_linear", mask_texture if use_linear_filter else null)
 		quad_material.set_shader_parameter(&"mask_texture_nearest", mask_texture if !use_linear_filter else null)
 		quad_material.set_shader_parameter(&"use_mask_texture_linear", use_linear_filter)
+		quad_material.set_shader_parameter(&"uv_scale", Vector2.ONE)
+		quad_material.set_shader_parameter(&"uv_center", Vector2(0.5, 0.5))
 	
 	# Ensure visible
 	if !is_visible_in_tree() && force_mirror_update_mode == FORCE_MIRROR_UPDATE_MODE.DISABLED:
@@ -251,40 +261,32 @@ func _process(delta: float) -> void:
 	# Transform offset to camera's local coordinate system (frustum offset uses local space)
 	var cam_to_mirror_offset_camera_local: Vector3 = _mirror_camera.global_basis.inverse() * camera_to_mirror_offset
 	var frustum_offset: Vector2 = Vector2(cam_to_mirror_offset_camera_local.x, cam_to_mirror_offset_camera_local.y)
-
-	# Fix DirectionalLight3D shadows
-	var mat: ShaderMaterial = _mirror_quad.get_active_material(0)
-	if fix_directional_shadows:
-		# A mirror of 0x0 size would do very bad things, so we force the size to
-		# just be really small
-		var safe_size: Vector2 = size.max(Vector2(0.001, 0.001))
+	
+	# Set mirror frustum
+	if fix_directional_shadows_enabled:
 		var viewport_aspect: float = float(_mirror_viewport.size.x) / float(_mirror_viewport.size.y)
 		var frustum_width: float = 2.0 * maxf(
-			absf(frustum_offset.x) + (safe_size.x / 2.0),
-			(absf(frustum_offset.y) + (safe_size.y / 2.0)) * viewport_aspect
+			absf(frustum_offset.x) + (size.x / 2.0),
+			(absf(frustum_offset.y) + (size.y / 2.0)) * viewport_aspect
 		)
 		var frustum_height: float = frustum_width / viewport_aspect
+		
 		_mirror_camera.set_frustum(frustum_width, Vector2.ZERO, near, far)
-		mat.set_shader_parameter(&"uv_scale", safe_size / Vector2(frustum_width, frustum_height))
-		mat.set_shader_parameter(&"uv_center", Vector2(
+		_last_frustum_scale = maxf(frustum_width / size.x, frustum_height / size.y)
+		
+		var quad_material: ShaderMaterial = _mirror_quad.get_active_material(0)
+		quad_material.set_shader_parameter(&"uv_scale", size / Vector2(frustum_width, frustum_height))
+		quad_material.set_shader_parameter(&"uv_center", Vector2(
 			0.5 + (frustum_offset.x / frustum_width),
 			0.5 - (frustum_offset.y / frustum_height)
 		))
-		_frustum_scale = maxf(frustum_width / safe_size.x, frustum_height / safe_size.y)
 	else:
 		_mirror_camera.set_frustum(size.x, frustum_offset, near, far)
-		mat.set_shader_parameter(&"uv_scale", Vector2.ONE)
-		mat.set_shader_parameter(&"uv_center", Vector2(0.5, 0.5))
-		_frustum_scale = 1.0
+		_last_frustum_scale = 1.0
 	
 	# Update force mirror update mode
 	if force_mirror_update_mode == FORCE_MIRROR_UPDATE_MODE.ONCE:
 		force_mirror_update_mode = FORCE_MIRROR_UPDATE_MODE.DISABLED
-
-# Hides [max_angle_resolution_boost] unless [fix_directional_shadows] is true
-func _validate_property(property: Dictionary) -> void:
-	if property.name == "max_angle_resolution_boost" and !fix_directional_shadows:
-		property.usage &= ~PROPERTY_USAGE_EDITOR
 
 ## Updates the mirror resolution based on resolution falloff from the player camera distance.
 func _update_resolution_falloff(distance: float) -> bool:
@@ -295,16 +297,25 @@ func _update_resolution_falloff(distance: float) -> bool:
 			_last_resolution_falloff_distance = distance
 		resolution_scale = pow(0.5, floorf(_last_resolution_falloff_distance / halve_resolution_distance))
 	
-	# Update mirror resolution
-	# Apply angle resolution boost, only change it once the frustum scale moves at least 0.5
-	if !fix_directional_shadows:
-		_angle_boost = 1.0
+	# Calculate fix directional shadows resolution boost
+	if !fix_directional_shadows_enabled:
+		_last_resolution_boost = 1.0
 	else:
-		var clamped_scale: float = clampf(_frustum_scale, 1.0, max_angle_resolution_boost)
-		if absf(clamped_scale - _angle_boost) >= 0.5 || _angle_boost > max_angle_resolution_boost:
-			_angle_boost = clampf(snappedf(clamped_scale, 0.5), 1.0, max_angle_resolution_boost)
+		var new_resolution_boost: float = clampf(
+			_last_frustum_scale,
+			1.0,
+			fix_directional_shadows_boost_resolution_max
+		)
+		if _last_resolution_boost < 0.0 || _last_resolution_boost > fix_directional_shadows_boost_resolution_max || absf(new_resolution_boost - _last_resolution_boost) >= fix_directional_shadows_boost_resolution_hysteresis:
+			_last_resolution_boost = clampf(
+				new_resolution_boost,
+				1.0,
+				fix_directional_shadows_boost_resolution_max
+			)
+	
+	# Update mirror resolution
 	var new_mirror_viewport_size: Vector2i = Vector2i(_clamp_keep_aspect(
-		size * pixels_per_unit * resolution_scale * _angle_boost,
+		size * pixels_per_unit * resolution_scale * _last_resolution_boost,
 		min_resolution,
 		max_resolution,
 		size
@@ -326,16 +337,22 @@ static func _get_mirror_transform(normal: Vector3, offset: Vector3) -> Transform
 	var origin: Vector3 = 2 * normal.dot(offset) * normal
 	return Transform3D(basis_x, basis_y, basis_z, origin)
 
-## Scales [param aspect_ratio] up to cover [param value] and [param min], then scales it down uniformly to fit within [param max], so the aspect ratio is kept.
+## Scales [param aspect_ratio] up to satisfy [param value] and [param min], then scales it down uniformly to satisfy [param max], so that the aspect ratio is kept.
 ## [br][br]
 ## [b]Note:[/b] This may result in an unexpected aspect ratio if the aspect ratio is too extreme to fit between [param min] and [param max].
 static func _clamp_keep_aspect(value: Vector2, min: Vector2, max: Vector2, aspect_ratio: Vector2) -> Vector2:
-	var safe_max: Vector2 = max.max(min)
+	# Ensure that max >= min
+	max = max.max(min)
+	# Calculate scale to satisfy value and min
 	var scale_multiplier: float = maxf(
 		maxf(value.x / aspect_ratio.x, value.y / aspect_ratio.y),
 		maxf(min.x / aspect_ratio.x, min.y / aspect_ratio.y),
 	)
-	# Shrink both components by the same amount to fit within max
-	scale_multiplier = minf(scale_multiplier, minf(safe_max.x / aspect_ratio.x, safe_max.y / aspect_ratio.y))
+	# Scale down uniformly to satisfy max
+	scale_multiplier = minf(
+		scale_multiplier,
+		minf(max.x / aspect_ratio.x, max.y / aspect_ratio.y)
+	)
+	# Scale the aspect ratio
 	var result: Vector2 = aspect_ratio * scale_multiplier
-	return result.clamp(min, safe_max)
+	return result.clamp(min, max)
