@@ -83,6 +83,30 @@ extends Node3D
 ## Whether to force the mirror to update on the next frame, ignoring [member visible], [member max_fps], and [member freeze_distance].
 @export var force_mirror_update_mode: FORCE_MIRROR_UPDATE_MODE = FORCE_MIRROR_UPDATE_MODE.DISABLED
 
+@export_group("Expand Frustum", "expand_frustum_")
+# ## If true, increases the frustum width so that directional shadows look correct when the mirror is viewed from an angle.
+# ## Leave this setting disabled if your scene does not contain directional shadows.
+# ## [br][br]
+# ## [b]Note:[/b] Since the viewport is cropped from the frustum, this setting will cause the viewport resolution to appear lower when the mirror is viewed from an angle.
+# ## Use [member expand_frustum_boost_resolution_max] to mitigate this, at the cost of performance.
+## If true, increases the frustum width when the mirror is viewed from an angle.
+## [br][br]
+## This fixes the appearance of directional shadows and distortion, but makes the viewport seem lower resolution when the mirror is viewed from an angle.
+## [br][br]
+## Use [member expand_frustum_boost_resolution_max] to boost the resolution when the mirror is viewed from an angle.
+## [br][br]
+## Prefer to leave this setting disabled if you are not using directional shadows or distortion.
+@export_custom(PROPERTY_HINT_GROUP_ENABLE, "") var expand_frustum_enabled: bool = false :
+	set(value):
+		_is_config_dirty = true
+		expand_frustum_enabled = value
+## When using [member expand_frustum_enabled], this setting is the maximum amount the viewport resolution will be multiplied by to avoid appearing low resolution when the mirror is viewed from an angle.
+## [br][br]
+## [b]Note:[/b] Set this to [code]1.0[/code] to avoid increasing the viewport resolution when the mirror is viewed from an angle.
+@export_range(1.0, 6.0) var expand_frustum_boost_resolution_max: float = 2.0
+## When using [member expand_frustum_enabled], this setting is the minimum change in the resolution boost before the viewport resolution is updated, to avoid repeated updates when close to the boundaries.
+@export var expand_frustum_boost_resolution_hysteresis: float = 0.5
+
 ## The scene containing the viewport used to render the mirror.
 const _mirror_viewport_template: PackedScene = preload("res://addons/Mirror3D/Mirror3DViewport.tscn")
 ## The scene containing the viewport camera used to sample the mirror.
@@ -101,6 +125,10 @@ var _is_config_dirty: bool = true
 var _time_since_update: float = 0.0
 ## The distance of the player camera in units during the most recent resolution falloff.
 var _last_resolution_falloff_distance: float = -1.0
+## The frustum scale calculated in the last frame, used when expanding the frustum.
+var _last_frustum_scale: float = 1.0
+## The currently applied resolution boost, used when expanding the frustum.
+var _last_resolution_boost: float = -1.0
 
 ## The possible values for [member force_mirror_update_mode].
 enum FORCE_MIRROR_UPDATE_MODE {
@@ -168,6 +196,8 @@ func _process(delta: float) -> void:
 		quad_material.set_shader_parameter(&"mask_texture_linear", mask_texture if use_linear_filter else null)
 		quad_material.set_shader_parameter(&"mask_texture_nearest", mask_texture if !use_linear_filter else null)
 		quad_material.set_shader_parameter(&"use_mask_texture_linear", use_linear_filter)
+		quad_material.set_shader_parameter(&"uv_scale", Vector2.ONE)
+		quad_material.set_shader_parameter(&"uv_center", Vector2(0.5, 0.5))
 	
 	# Ensure visible
 	if !is_visible_in_tree() && force_mirror_update_mode == FORCE_MIRROR_UPDATE_MODE.DISABLED:
@@ -238,7 +268,28 @@ func _process(delta: float) -> void:
 	# Transform offset to camera's local coordinate system (frustum offset uses local space)
 	var cam_to_mirror_offset_camera_local: Vector3 = _mirror_camera.global_basis.inverse() * camera_to_mirror_offset
 	var frustum_offset: Vector2 = Vector2(cam_to_mirror_offset_camera_local.x, cam_to_mirror_offset_camera_local.y)
-	_mirror_camera.set_frustum(size.x, frustum_offset, near, far)
+	
+	# Set mirror frustum
+	if expand_frustum_enabled:
+		var viewport_aspect: float = float(_mirror_viewport.size.x) / float(_mirror_viewport.size.y)
+		var frustum_width: float = 2.0 * maxf(
+			absf(frustum_offset.x) + (size.x / 2.0),
+			(absf(frustum_offset.y) + (size.y / 2.0)) * viewport_aspect
+		)
+		var frustum_height: float = frustum_width / viewport_aspect
+		
+		_mirror_camera.set_frustum(frustum_width, Vector2.ZERO, near, far)
+		_last_frustum_scale = maxf(frustum_width / size.x, frustum_height / size.y)
+		
+		var quad_material: ShaderMaterial = _mirror_quad.get_active_material(0)
+		quad_material.set_shader_parameter(&"uv_scale", size / Vector2(frustum_width, frustum_height))
+		quad_material.set_shader_parameter(&"uv_center", Vector2(
+			0.5 + (frustum_offset.x / frustum_width),
+			0.5 - (frustum_offset.y / frustum_height)
+		))
+	else:
+		_mirror_camera.set_frustum(size.x, frustum_offset, near, far)
+		_last_frustum_scale = 1.0
 	
 	# Update force mirror update mode
 	if force_mirror_update_mode == FORCE_MIRROR_UPDATE_MODE.ONCE:
@@ -253,9 +304,25 @@ func _update_resolution_falloff(distance: float) -> bool:
 			_last_resolution_falloff_distance = distance
 		resolution_scale = pow(0.5, floorf(_last_resolution_falloff_distance / halve_resolution_distance))
 	
+	# Calculate expand frustum resolution boost
+	if !expand_frustum_enabled:
+		_last_resolution_boost = 1.0
+	else:
+		var new_resolution_boost: float = clampf(
+			_last_frustum_scale,
+			1.0,
+			expand_frustum_boost_resolution_max
+		)
+		if _last_resolution_boost < 0.0 || _last_resolution_boost > expand_frustum_boost_resolution_max || absf(new_resolution_boost - _last_resolution_boost) >= expand_frustum_boost_resolution_hysteresis:
+			_last_resolution_boost = clampf(
+				new_resolution_boost,
+				1.0,
+				expand_frustum_boost_resolution_max
+			)
+	
 	# Update mirror resolution
 	var new_mirror_viewport_size: Vector2i = Vector2i(_clamp_keep_aspect(
-		size * pixels_per_unit * resolution_scale,
+		size * pixels_per_unit * resolution_scale * _last_resolution_boost,
 		min_resolution,
 		max_resolution,
 		size
@@ -277,13 +344,22 @@ static func _get_mirror_transform(normal: Vector3, offset: Vector3) -> Transform
 	var origin: Vector3 = 2 * normal.dot(offset) * normal
 	return Transform3D(basis_x, basis_y, basis_z, origin)
 
-## Clamps all components above [param min], then increases the largest component to ensure [param aspect_ratio], then clamps all components below [param max].
+## Scales [param aspect_ratio] up to satisfy [param value] and [param min], then scales it down uniformly to satisfy [param max], so that the aspect ratio is kept.
 ## [br][br]
-## [b]Note:[/b] This may result in an unexpected aspect ratio if [param max] prevents the largest component from being increased to a value that would meet the aspect ratio.
+## [b]Note:[/b] This may result in an unexpected aspect ratio if the aspect ratio is too extreme to fit between [param min] and [param max].
 static func _clamp_keep_aspect(value: Vector2, min: Vector2, max: Vector2, aspect_ratio: Vector2) -> Vector2:
+	# Ensure that max >= min
+	max = max.max(min)
+	# Calculate scale to satisfy value and min
 	var scale_multiplier: float = maxf(
 		maxf(value.x / aspect_ratio.x, value.y / aspect_ratio.y),
 		maxf(min.x / aspect_ratio.x, min.y / aspect_ratio.y),
 	)
+	# Scale down uniformly to satisfy max
+	scale_multiplier = minf(
+		scale_multiplier,
+		minf(max.x / aspect_ratio.x, max.y / aspect_ratio.y)
+	)
+	# Scale the aspect ratio
 	var result: Vector2 = aspect_ratio * scale_multiplier
-	return result.min(max.max(min))
+	return result.clamp(min, max)
