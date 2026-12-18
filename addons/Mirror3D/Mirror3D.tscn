@@ -2,11 +2,5 @@
 
 [ext_resource type="Script" uid="uid://ctd4r0bvuy052" path="res://addons/Mirror3D/Mirror3D.gd" id="1_mtvun"]
 
-[sub_resource type="FastNoiseLite" id="FastNoiseLite_4kaam"]
-
-[sub_resource type="NoiseTexture2D" id="NoiseTexture2D_707dm"]
-noise = SubResource("FastNoiseLite_4kaam")
-
 [node name="Mirror3D" type="Node3D" unique_id=916837440]
 script = ExtResource("1_mtvun")
-distortion_texture = SubResource("NoiseTexture2D_707dm")

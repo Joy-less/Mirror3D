@@ -38,7 +38,7 @@ extends Node3D
 		_is_config_dirty = true
 		distortion = value
 ## The noise texture to distort the mirror with.
-@export var distortion_texture: Texture2D = null :
+@export var distortion_texture: Texture2D = preload("res://addons/Mirror3D/Mirror3DNoiseTexture.tres") :
 	set(value):
 		_is_config_dirty = true
 		distortion_texture = value
