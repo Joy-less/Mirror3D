@@ -83,22 +83,29 @@ extends Node3D
 ## Whether to force the mirror to update on the next frame, ignoring [member visible], [member max_fps], and [member freeze_distance].
 @export var force_mirror_update_mode: FORCE_MIRROR_UPDATE_MODE = FORCE_MIRROR_UPDATE_MODE.DISABLED
 
-@export_group("Fix Directional Shadows", "fix_directional_shadows_")
-## If true, increases the frustum width so that directional shadows look correct when the mirror is viewed from an angle.
-## Leave this setting disabled if your scene does not contain directional shadows.
+@export_group("Expand Frustum", "expand_frustum_")
+# ## If true, increases the frustum width so that directional shadows look correct when the mirror is viewed from an angle.
+# ## Leave this setting disabled if your scene does not contain directional shadows.
+# ## [br][br]
+# ## [b]Note:[/b] Since the viewport is cropped from the frustum, this setting will cause the viewport resolution to appear lower when the mirror is viewed from an angle.
+# ## Use [member expand_frustum_boost_resolution_max] to mitigate this, at the cost of performance.
+## If true, increases the frustum width when the mirror is viewed from an angle.
 ## [br][br]
-## [b]Note:[/b] Since the viewport is cropped from the frustum, this setting will cause the viewport resolution to appear lower when the mirror is viewed from an angle.
-## Use [member fix_directional_shadows_boost_resolution_max] to mitigate this, at the cost of performance.
-@export_custom(PROPERTY_HINT_GROUP_ENABLE, "") var fix_directional_shadows_enabled: bool = false :
+## This fixes the appearance of directional shadows and distortion, but makes the viewport seem lower resolution when the mirror is viewed from an angle.
+## [br][br]
+## Use [member expand_frustum_boost_resolution_max] to boost the resolution when the mirror is viewed from an angle.
+## [br][br]
+## Prefer to leave this setting disabled if you are not using directional shadows or distortion.
+@export_custom(PROPERTY_HINT_GROUP_ENABLE, "") var expand_frustum_enabled: bool = false :
 	set(value):
 		_is_config_dirty = true
-		fix_directional_shadows_enabled = value
-## When using [member fix_directional_shadows_enabled], this setting is the maximum amount the viewport resolution will be multiplied by to avoid appearing low resolution when the mirror is viewed from an angle.
+		expand_frustum_enabled = value
+## When using [member expand_frustum_enabled], this setting is the maximum amount the viewport resolution will be multiplied by to avoid appearing low resolution when the mirror is viewed from an angle.
 ## [br][br]
 ## [b]Note:[/b] Set this to [code]1.0[/code] to avoid increasing the viewport resolution when the mirror is viewed from an angle.
-@export_range(1.0, 6.0) var fix_directional_shadows_boost_resolution_max: float = 2.0
-## When using [member fix_directional_shadows_enabled], this setting is the minimum change in the resolution boost before the viewport resolution is updated, to avoid repeated updates when close to the boundaries.
-@export var fix_directional_shadows_boost_resolution_hysteresis: float = 0.5
+@export_range(1.0, 6.0) var expand_frustum_boost_resolution_max: float = 2.0
+## When using [member expand_frustum_enabled], this setting is the minimum change in the resolution boost before the viewport resolution is updated, to avoid repeated updates when close to the boundaries.
+@export var expand_frustum_boost_resolution_hysteresis: float = 0.5
 
 ## The scene containing the viewport used to render the mirror.
 const _mirror_viewport_template: PackedScene = preload("res://addons/Mirror3D/Mirror3DViewport.tscn")
@@ -118,9 +125,9 @@ var _is_config_dirty: bool = true
 var _time_since_update: float = 0.0
 ## The distance of the player camera in units during the most recent resolution falloff.
 var _last_resolution_falloff_distance: float = -1.0
-## Latest frustum scale (k), kept for resolution boost.
+## The frustum scale calculated in the last frame, used when expanding the frustum.
 var _last_frustum_scale: float = 1.0
-## Current applied angle resolution boost.
+## The currently applied resolution boost, used when expanding the frustum.
 var _last_resolution_boost: float = -1.0
 
 ## The possible values for [member force_mirror_update_mode].
@@ -263,7 +270,7 @@ func _process(delta: float) -> void:
 	var frustum_offset: Vector2 = Vector2(cam_to_mirror_offset_camera_local.x, cam_to_mirror_offset_camera_local.y)
 	
 	# Set mirror frustum
-	if fix_directional_shadows_enabled:
+	if expand_frustum_enabled:
 		var viewport_aspect: float = float(_mirror_viewport.size.x) / float(_mirror_viewport.size.y)
 		var frustum_width: float = 2.0 * maxf(
 			absf(frustum_offset.x) + (size.x / 2.0),
@@ -297,20 +304,20 @@ func _update_resolution_falloff(distance: float) -> bool:
 			_last_resolution_falloff_distance = distance
 		resolution_scale = pow(0.5, floorf(_last_resolution_falloff_distance / halve_resolution_distance))
 	
-	# Calculate fix directional shadows resolution boost
-	if !fix_directional_shadows_enabled:
+	# Calculate expand frustum resolution boost
+	if !expand_frustum_enabled:
 		_last_resolution_boost = 1.0
 	else:
 		var new_resolution_boost: float = clampf(
 			_last_frustum_scale,
 			1.0,
-			fix_directional_shadows_boost_resolution_max
+			expand_frustum_boost_resolution_max
 		)
-		if _last_resolution_boost < 0.0 || _last_resolution_boost > fix_directional_shadows_boost_resolution_max || absf(new_resolution_boost - _last_resolution_boost) >= fix_directional_shadows_boost_resolution_hysteresis:
+		if _last_resolution_boost < 0.0 || _last_resolution_boost > expand_frustum_boost_resolution_max || absf(new_resolution_boost - _last_resolution_boost) >= expand_frustum_boost_resolution_hysteresis:
 			_last_resolution_boost = clampf(
 				new_resolution_boost,
 				1.0,
-				fix_directional_shadows_boost_resolution_max
+				expand_frustum_boost_resolution_max
 			)
 	
 	# Update mirror resolution

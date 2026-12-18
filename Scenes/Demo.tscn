@@ -31,7 +31,7 @@ size = Vector2(0.5, 0.75)
 pixels_per_unit = 300
 distortion = 10.0
 mask_texture = SubResource("GradientTexture2D_hrj8l")
-fix_directional_shadows_enabled = true
+expand_frustum_enabled = true
 metadata/_custom_type_script = "uid://ctd4r0bvuy052"
 
 [node name="Mirror3D2" parent="." unique_id=623428924 instance=ExtResource("1_0jree")]
@@ -39,7 +39,7 @@ transform = Transform3D(0.143683, 0, -0.9896238, 0, 1, 0, 0.9896238, 0, 0.143683
 size = Vector2(1, 0.75)
 pixels_per_unit = 800
 distortion = 2.0
-fix_directional_shadows_enabled = true
+expand_frustum_enabled = true
 metadata/_custom_type_script = "uid://ctd4r0bvuy052"
 
 [node name="Mirror3D3" parent="." unique_id=248928625 instance=ExtResource("1_0jree")]
@@ -48,7 +48,7 @@ size = Vector2(0.35, 0.35)
 pixels_per_unit = 100
 use_linear_filter = false
 max_fps = 15.0
-fix_directional_shadows_enabled = true
+expand_frustum_enabled = true
 metadata/_custom_type_script = "uid://ctd4r0bvuy052"
 
 [node name="Floor" type="CSGBox3D" parent="." unique_id=1143179728]
