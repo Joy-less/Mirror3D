@@ -1,0 +1,4 @@
+[gd_scene format=3 uid="uid://ttbp1wjv2tl"]
+
+[node name="Mirror3DViewport" type="SubViewport" unique_id=1156520227]
+size = Vector2i(200, 200)

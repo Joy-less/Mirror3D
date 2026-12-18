@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://cmrd5hjjbff3k"]
+
+[node name="Mirror3DCamera" type="Camera3D" unique_id=758895681]
+physics_interpolation_mode = 2
+keep_aspect = 0
+projection = 2
