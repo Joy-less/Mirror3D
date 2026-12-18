@@ -8,19 +8,19 @@ extends Node3D
 ## The visibility layers rendered by the mirror.
 @export_flags_3d_render var cull_mask: int = 0xFFFFF :
 	set(value):
-		is_config_dirty = true
+		_is_config_dirty = true
 		cull_mask = value
 
 @export_group("Appearance")
 ## The size of the mirror quad mesh in units.
 @export var size: Vector2 = Vector2(1, 1) :
 	set(value):
-		is_config_dirty = true
+		_is_config_dirty = true
 		size = value
 ## The number of pixels to render per unit.
 @export var pixels_per_unit: int = 200 :
 	set(value):
-		is_config_dirty = true
+		_is_config_dirty = true
 		pixels_per_unit = value
 ## If true, renders a wider, centered view so sun (DirectionalLight3D) shadows
 ## look right at sharp angles. Can affect performance. Leave disabled if no 
@@ -34,27 +34,27 @@ extends Node3D
 ## If true, uses a linear (anti-aliased) filter; otherwise, uses a nearest (aliased) filter.
 @export var use_linear_filter: bool = true :
 	set(value):
-		is_config_dirty = true
+		_is_config_dirty = true
 		use_linear_filter = value
 ## The modulate applied to the mirror.
 @export var color: Color = Color(0.9, 0.97, 0.94) :
 	set(value):
-		is_config_dirty = true
+		_is_config_dirty = true
 		color = value
 ## The amount to use the distortion texture.
 @export_range(0, 100, 0.01) var distortion: float = 0.0 :
 	set(value):
-		is_config_dirty = true
+		_is_config_dirty = true
 		distortion = value
 ## The noise texture to distort the mirror with.
-@export var distortion_texture: Texture2D = null :
+@export var distortion_texture: Texture2D = preload("res://addons/Mirror3D/Mirror3DNoiseTexture.tres") :
 	set(value):
-		is_config_dirty = true
+		_is_config_dirty = true
 		distortion_texture = value
 ## The mask texture the mirror uses.
 @export var mask_texture: Texture2D = null :
 	set(value):
-		is_config_dirty = true
+		_is_config_dirty = true
 		mask_texture = value
 
 @export_group("Performance")
@@ -92,22 +92,28 @@ extends Node3D
 ## Whether to force the mirror to update on the next frame, ignoring [member visible], [member max_fps], and [member freeze_distance].
 @export var force_mirror_update_mode: FORCE_MIRROR_UPDATE_MODE = FORCE_MIRROR_UPDATE_MODE.DISABLED
 
+## The scene containing the viewport used to render the mirror.
+const _mirror_viewport_template: PackedScene = preload("res://addons/Mirror3D/Mirror3DViewport.tscn")
+## The scene containing the viewport camera used to sample the mirror.
+const _mirror_camera_template: PackedScene = preload("res://addons/Mirror3D/Mirror3DCamera.tscn")
+## The scene containing the quad mesh instance used to display the mirror.
+const _mirror_quad_template: PackedScene = preload("res://addons/Mirror3D/Mirror3DQuad.tscn")
 ## The viewport used to render the mirror.
-@onready var mirror_viewport: SubViewport = $Viewport
+var _mirror_viewport: SubViewport = null
 ## The viewport camera used to sample the mirror.
-@onready var mirror_camera: Camera3D = $Viewport/Camera
+var _mirror_camera: Camera3D = null
 ## The quad mesh instance used to display the mirror.
-@onready var mirror_quad: MeshInstance3D = $Quad
+var _mirror_quad: MeshInstance3D = null
 ## If true, the mirror will be reconfigured on the next frame.
-var is_config_dirty: bool = true
+var _is_config_dirty: bool = true
 ## The number of seconds since the mirror was updated.
-var time_since_update: float = 0.0
+var _time_since_update: float = 0.0
 ## The distance of the player camera in units during the most recent resolution falloff.
-var last_resolution_falloff_distance: float = -1.0
+var _last_resolution_falloff_distance: float = -1.0
 ## Latest frustum scale (k), kept for resolution boost.
-var frustum_scale: float = 1.0
+var _frustum_scale: float = 1.0
 ## Current applied angle resolution boost.
-var angle_boost: float = 1.0
+var _angle_boost: float = 1.0
 
 ## The possible values for [member force_mirror_update_mode].
 enum FORCE_MIRROR_UPDATE_MODE {
@@ -121,6 +127,27 @@ enum FORCE_MIRROR_UPDATE_MODE {
 
 ## The minimum allowed size of a Viewport.
 const MINIMUM_VIEWPORT_SIZE: Vector2i = Vector2i(2, 2)
+
+## Initializes the mirror.
+func _ready() -> void:
+	# Instantiate mirror viewport
+	if is_instance_valid(_mirror_viewport):
+		_mirror_viewport.queue_free()
+	_mirror_viewport = _mirror_viewport_template.instantiate() as SubViewport
+	add_child(_mirror_viewport, false, Node.INTERNAL_MODE_BACK)
+	
+	# Instantiate mirror camera
+	if is_instance_valid(_mirror_camera):
+		_mirror_camera.queue_free()
+	_mirror_camera = _mirror_camera_template.instantiate() as Camera3D
+	_mirror_viewport.add_child(_mirror_camera, false, Node.INTERNAL_MODE_BACK)
+	
+	# Instantiate mirror quad
+	if is_instance_valid(_mirror_quad):
+		_mirror_quad.queue_free()
+	_mirror_quad = _mirror_quad_template.instantiate() as MeshInstance3D
+	_mirror_quad.mesh = _mirror_quad.mesh.duplicate_deep()
+	add_child(_mirror_quad, false, Node.INTERNAL_MODE_BACK)
 
 ## Updates the mirror.
 func _process(delta: float) -> void:
@@ -136,13 +163,13 @@ func _process(delta: float) -> void:
 		scale /= current_scale
 	
 	# Configure mirror
-	if is_config_dirty:
-		is_config_dirty = false
-		last_resolution_falloff_distance = -1.0
-		var viewport_texture: ViewportTexture = mirror_viewport.get_texture()
-		var quad_material: ShaderMaterial = mirror_quad.get_active_material(0)
-		mirror_camera.cull_mask = cull_mask
-		mirror_quad.mesh.size = size
+	if _is_config_dirty:
+		_is_config_dirty = false
+		_last_resolution_falloff_distance = -1.0
+		var viewport_texture: ViewportTexture = _mirror_viewport.get_texture()
+		var quad_material: ShaderMaterial = _mirror_quad.get_active_material(0)
+		_mirror_camera.cull_mask = cull_mask
+		_mirror_quad.mesh.size = size
 		quad_material.set_shader_parameter(&"color", color)
 		quad_material.set_shader_parameter(&"mirror_texture_linear", viewport_texture if use_linear_filter else null)
 		quad_material.set_shader_parameter(&"mirror_texture_nearest", viewport_texture if !use_linear_filter else null)
@@ -158,7 +185,7 @@ func _process(delta: float) -> void:
 	# Ensure visible
 	if !is_visible_in_tree() && force_mirror_update_mode == FORCE_MIRROR_UPDATE_MODE.DISABLED:
 		if !_update_resolution_falloff(INF):
-			mirror_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+			_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		return
 	
 	# Get player camera viewing mirror
@@ -172,83 +199,83 @@ func _process(delta: float) -> void:
 	# Ensure player camera exists
 	if !is_instance_valid(player_camera):
 		if !_update_resolution_falloff(INF):
-			mirror_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+			_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		return
 	
 	# Update resolution falloff based on player camera distance
-	var player_camera_distance: float = mirror_quad.global_position.distance_to(player_camera.global_position)
+	var player_camera_distance: float = _mirror_quad.global_position.distance_to(player_camera.global_position)
 	var is_updating_resolution: bool = _update_resolution_falloff(player_camera_distance)
 	
 	# Freeze mirror if player is far away
 	if player_camera_distance >= freeze_distance && force_mirror_update_mode == FORCE_MIRROR_UPDATE_MODE.DISABLED:
 		if !is_updating_resolution:
-			mirror_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+			_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		return
 	else:
 		if !is_updating_resolution:
 			if force_mirror_update_mode != FORCE_MIRROR_UPDATE_MODE.DISABLED:
-				mirror_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+				_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 			else:
-				mirror_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
+				_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
 	
 	# Ensure enough time passed since last update
 	if max_fps >= 0.0 && force_mirror_update_mode == FORCE_MIRROR_UPDATE_MODE.DISABLED:
-		time_since_update += delta
-		if time_since_update < (1.0 / max_fps):
+		_time_since_update += delta
+		if _time_since_update < (1.0 / max_fps):
 			if !is_updating_resolution:
-				mirror_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+				_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 			return
 	if !is_updating_resolution:
 		if force_mirror_update_mode != FORCE_MIRROR_UPDATE_MODE.DISABLED:
-			mirror_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+			_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 		else:
-			mirror_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
-	time_since_update = 0.0
+			_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
+	_time_since_update = 0.0
 	
 	# Transform mirror camera to opposite side of mirror plane
-	var mirror_normal: Vector3 = mirror_quad.global_basis.z
-	var mirror_transform: Transform3D = _get_mirror_transform(mirror_normal, mirror_quad.global_position)
-	mirror_camera.global_transform = mirror_transform * player_camera.global_transform
+	var mirror_normal: Vector3 = _mirror_quad.global_basis.z
+	var mirror_transform: Transform3D = _get_mirror_transform(mirror_normal, _mirror_quad.global_position)
+	_mirror_camera.global_transform = mirror_transform * player_camera.global_transform
 	
 	# Look perpendicular into mirror plane for frustum camera
-	mirror_camera.global_transform = mirror_camera.global_transform.looking_at(
-		(mirror_camera.global_position / 2.0) + (player_camera.global_position / 2.0),
-		mirror_quad.global_basis.y
+	_mirror_camera.global_transform = _mirror_camera.global_transform.looking_at(
+		(_mirror_camera.global_position / 2.0) + (player_camera.global_position / 2.0),
+		_mirror_quad.global_basis.y
 	)
-	var camera_to_mirror_offset: Vector3 = mirror_quad.global_position - mirror_camera.global_position
+	var camera_to_mirror_offset: Vector3 = _mirror_quad.global_position - _mirror_camera.global_position
 	
 	# Get near and far cull distances
 	var near: float = abs(camera_to_mirror_offset.dot(mirror_normal)) + cull_near
 	var far: float = camera_to_mirror_offset.length() + cull_far
 	
 	# Transform offset to camera's local coordinate system (frustum offset uses local space)
-	var cam_to_mirror_offset_camera_local: Vector3 = mirror_camera.global_basis.inverse() * camera_to_mirror_offset
+	var cam_to_mirror_offset_camera_local: Vector3 = _mirror_camera.global_basis.inverse() * camera_to_mirror_offset
 	var frustum_offset: Vector2 = Vector2(cam_to_mirror_offset_camera_local.x, cam_to_mirror_offset_camera_local.y)
 
 	# Fix DirectionalLight3D shadows
-	var mat: ShaderMaterial = mirror_quad.get_active_material(0)
+	var mat: ShaderMaterial = _mirror_quad.get_active_material(0)
 	if fix_directional_shadows:
 		# A mirror of 0x0 size would do very bad things, so we force the size to
 		# just be really small
 		var safe_size: Vector2 = size.max(Vector2(0.001, 0.001))
-		var viewport_aspect: float = float(mirror_viewport.size.x) / float(mirror_viewport.size.y)
+		var viewport_aspect: float = float(_mirror_viewport.size.x) / float(_mirror_viewport.size.y)
 		var frustum_width: float = 2.0 * maxf(
 			absf(frustum_offset.x) + (safe_size.x / 2.0),
 			(absf(frustum_offset.y) + (safe_size.y / 2.0)) * viewport_aspect
 		)
 		var frustum_height: float = frustum_width / viewport_aspect
-		mirror_camera.set_frustum(frustum_width, Vector2.ZERO, near, far)
+		_mirror_camera.set_frustum(frustum_width, Vector2.ZERO, near, far)
 		mat.set_shader_parameter(&"uv_scale", safe_size / Vector2(frustum_width, frustum_height))
 		mat.set_shader_parameter(&"uv_center", Vector2(
 			0.5 + (frustum_offset.x / frustum_width),
 			0.5 - (frustum_offset.y / frustum_height)
 		))
-		frustum_scale = maxf(frustum_width / safe_size.x, frustum_height / safe_size.y)
+		_frustum_scale = maxf(frustum_width / safe_size.x, frustum_height / safe_size.y)
 	else:
-		mirror_camera.set_frustum(size.x, frustum_offset, near, far)
+		_mirror_camera.set_frustum(size.x, frustum_offset, near, far)
 		mat.set_shader_parameter(&"uv_scale", Vector2.ONE)
 		mat.set_shader_parameter(&"uv_center", Vector2(0.5, 0.5))
-		frustum_scale = 1.0
+		_frustum_scale = 1.0
 	
 	# Update force mirror update mode
 	if force_mirror_update_mode == FORCE_MIRROR_UPDATE_MODE.ONCE:
@@ -264,29 +291,29 @@ func _update_resolution_falloff(distance: float) -> bool:
 	# Calculate resolution falloff based on player camera distance
 	var resolution_scale: float = 1.0
 	if halve_resolution_distance >= 0.0:
-		if last_resolution_falloff_distance < 0.0 || absf(distance - last_resolution_falloff_distance) >= halve_resolution_hysteresis:
-			last_resolution_falloff_distance = distance
-		resolution_scale = pow(0.5, floorf(last_resolution_falloff_distance / halve_resolution_distance))
+		if _last_resolution_falloff_distance < 0.0 || absf(distance - _last_resolution_falloff_distance) >= halve_resolution_hysteresis:
+			_last_resolution_falloff_distance = distance
+		resolution_scale = pow(0.5, floorf(_last_resolution_falloff_distance / halve_resolution_distance))
 	
 	# Update mirror resolution
 	# Apply angle resolution boost, only change it once the frustum scale moves at least 0.5
 	if !fix_directional_shadows:
-		angle_boost = 1.0
+		_angle_boost = 1.0
 	else:
-		var clamped_scale: float = clampf(frustum_scale, 1.0, max_angle_resolution_boost)
-		if absf(clamped_scale - angle_boost) >= 0.5 || angle_boost > max_angle_resolution_boost:
-			angle_boost = clampf(snappedf(clamped_scale, 0.5), 1.0, max_angle_resolution_boost)
+		var clamped_scale: float = clampf(_frustum_scale, 1.0, max_angle_resolution_boost)
+		if absf(clamped_scale - _angle_boost) >= 0.5 || _angle_boost > max_angle_resolution_boost:
+			_angle_boost = clampf(snappedf(clamped_scale, 0.5), 1.0, max_angle_resolution_boost)
 	var new_mirror_viewport_size: Vector2i = Vector2i(_clamp_keep_aspect(
-		size * pixels_per_unit * resolution_scale * angle_boost,
+		size * pixels_per_unit * resolution_scale * _angle_boost,
 		min_resolution,
 		max_resolution,
 		size
 	).round()).max(MINIMUM_VIEWPORT_SIZE)
-	if mirror_viewport.size != new_mirror_viewport_size:
-		mirror_viewport.size = new_mirror_viewport_size
+	if _mirror_viewport.size != new_mirror_viewport_size:
+		_mirror_viewport.size = new_mirror_viewport_size
 		
 		# Force redraw mirror to avoid appearing completely black
-		mirror_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+		_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 		return true
 	else:
 		return false

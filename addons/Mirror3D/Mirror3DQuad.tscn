@@ -1,0 +1,18 @@
+[gd_scene format=3 uid="uid://bayjb3uc68u8c"]
+
+[ext_resource type="Shader" uid="uid://bjf6fmae00yno" path="res://addons/Mirror3D/Mirror3D.gdshader" id="1_ufdib"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_iv7pg"]
+render_priority = 0
+shader = ExtResource("1_ufdib")
+shader_parameter/color = Color(0, 0, 0, 1)
+shader_parameter/use_mirror_texture_linear = true
+shader_parameter/use_distortion_texture_linear = true
+shader_parameter/distortion_strength = 0.0
+shader_parameter/use_mask_texture_linear = true
+
+[sub_resource type="QuadMesh" id="QuadMesh_5i7m6"]
+material = SubResource("ShaderMaterial_iv7pg")
+
+[node name="Mirror3DQuad" type="MeshInstance3D" unique_id=619926021]
+mesh = SubResource("QuadMesh_5i7m6")
